@@ -125,6 +125,9 @@ private:
     bool m_doImageCapture = true;
 
     MetaDataDialog *m_metaDataDialog = nullptr;
+
+    int m_m1x, m_m1y, m_m1w, m_m1h;
+    int m_m2x, m_m2y, m_m2w, m_m2h;
 };
 
 #endif

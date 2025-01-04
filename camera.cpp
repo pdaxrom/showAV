@@ -536,10 +536,18 @@ void Camera::saveMetaData()
 
 void Camera::showCapturePanel(bool show)
 {
-    if (show)
+    if (show) {
+        ui->gridLayout_5->setContentsMargins(m_m1x, m_m1y, m_m1w, m_m1h);
+        ui->horizontalLayout_4->setContentsMargins(m_m2x, m_m2y, m_m2w, m_m2h);
         ui->captureWidget->show();
-    else {
+        ui->statusbar->show();
+    } else {
         ui->captureWidget->hide();
+        ui->statusbar->hide();
+        ui->gridLayout_5->getContentsMargins(&m_m1x, &m_m1y, &m_m1w, &m_m1h);
+        ui->horizontalLayout_4->getContentsMargins(&m_m2x, &m_m2y, &m_m2w, &m_m2h);
+        ui->gridLayout_5->setContentsMargins(0, 0, 0, 0);
+        ui->horizontalLayout_4->setContentsMargins(0, 0, 0, 0);
     }
 }
 
