@@ -88,6 +88,8 @@ private slots:
 
     void showMetaDataDialog();
 
+    void showCapturePanel(bool);
+
     //void updateAudioBuffer();
 
 protected:

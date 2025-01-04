@@ -534,4 +534,13 @@ void Camera::saveMetaData()
     m_mediaRecorder->setMetaData(data);
 }
 
+void Camera::showCapturePanel(bool show)
+{
+    if (show)
+        ui->captureWidget->show();
+    else {
+        ui->captureWidget->hide();
+    }
+}
+
 #include "moc_camera.cpp"
