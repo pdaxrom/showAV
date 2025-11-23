@@ -20,7 +20,6 @@
 
 #include <QMainWindow>
 
-#include "qioconsumablebuffer.h"
 
 QT_BEGIN_NAMESPACE
 namespace Ui {
@@ -110,8 +109,6 @@ private:
 
     QScopedPointer<QAudioSource> m_audioSource;
     QScopedPointer<QAudioSink> m_audioSink;
-
-    QIOConsumableBuffer m_audioBuffer;
     //QScopedPointer<QAudioBufferInput> m_audioInputBuffer;
 
     QScopedPointer<QImageCapture> m_imageCapture;

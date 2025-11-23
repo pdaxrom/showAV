@@ -16,11 +16,13 @@
 #include <QAudioInput>
 #include <QAudioOutput>
 #include <QCameraDevice>
+#include <QList>
 #include <QMediaDevices>
 #include <QMediaFormat>
 #include <QMediaMetaData>
 #include <QMediaRecorder>
 #include <QVideoWidget>
+#include <QIODevice>
 
 #include <QLineEdit>
 #include <QMessageBox>
@@ -34,12 +36,61 @@
 #include <QDir>
 #include <QTimer>
 #include <QSettings>
+#include <utility>
 
 #if QT_CONFIG(permissions)
   #include <QPermission>
 #endif
 
-#include "qioconsumablebuffer.h"
+namespace {
+
+QAudioFormat makeFormat(int sampleRate, int channelCount, QAudioFormat::SampleFormat sampleFormat)
+{
+    QAudioFormat format;
+    format.setSampleRate(sampleRate);
+    format.setChannelCount(channelCount);
+    format.setSampleFormat(sampleFormat);
+    return format;
+}
+
+QAudioFormat pickCompatibleMonitorFormat(const QAudioDevice &inputDevice,
+                                         const QAudioDevice &outputDevice,
+                                         const QAudioFormat &preferredFormat,
+                                         bool *usedFallback)
+{
+    QList<QAudioFormat> candidates;
+    auto appendCandidate = [&](const QAudioFormat &fmt) {
+        if (!fmt.isValid())
+            return;
+        for (const QAudioFormat &existing : std::as_const(candidates)) {
+            if (existing == fmt)
+                return;
+        }
+        candidates.append(fmt);
+    };
+
+    appendCandidate(preferredFormat);
+    appendCandidate(outputDevice.preferredFormat());
+    appendCandidate(inputDevice.preferredFormat());
+    appendCandidate(makeFormat(48000, 2, QAudioFormat::Int16));
+    appendCandidate(makeFormat(48000, 1, QAudioFormat::Int16));
+    appendCandidate(makeFormat(44100, 2, QAudioFormat::Int16));
+    appendCandidate(makeFormat(44100, 1, QAudioFormat::Int16));
+
+    for (const QAudioFormat &candidate : std::as_const(candidates)) {
+        if (inputDevice.isFormatSupported(candidate) && outputDevice.isFormatSupported(candidate)) {
+            if (usedFallback)
+                *usedFallback = !(candidate == preferredFormat);
+            return candidate;
+        }
+    }
+
+    if (usedFallback)
+        *usedFallback = true;
+    return {};
+}
+
+}
 
 Camera::Camera() : ui(new Ui::Camera)
 {
@@ -123,12 +174,29 @@ void Camera::setAudio(const QAudioDevice &audioDevice)
 
     settings.setValue("audio_device", audioDevice.description());
 
-    QAudioFormat format;
-    format.setSampleRate(48000);
-    format.setChannelConfig(QAudioFormat::ChannelConfigStereo);
-    format.setSampleFormat(QAudioFormat::Int16);
+    QAudioFormat requestedFormat;
+    requestedFormat.setSampleRate(48000);
+    requestedFormat.setChannelCount(2);
+    requestedFormat.setSampleFormat(QAudioFormat::Int16);
 
-    qDebug() << "samplerate " << format.sampleRate() << ", channels " << format.channelCount() << ", format " << format.sampleFormat();
+    QAudioDevice deviceInfo(QMediaDevices::defaultAudioOutput());
+
+    bool usedFallbackFormat = false;
+    QAudioFormat format = pickCompatibleMonitorFormat(audioDevice, deviceInfo, requestedFormat,
+                                                      &usedFallbackFormat);
+    if (!format.isValid()) {
+        qWarning() << "Unable to find a compatible monitoring format for input"
+                   << audioDevice.description() << "and output device."
+                   << "Live monitoring disabled.";
+        return;
+    }
+    if (usedFallbackFormat) {
+        qWarning() << "Adjusted monitoring format to" << format.sampleRate() << "Hz,"
+                   << format.channelCount() << "channels," << format.sampleFormat();
+    }
+
+    qDebug() << "samplerate " << format.sampleRate() << ", channels " << format.channelCount()
+             << ", format " << format.sampleFormat();
 
     m_audioInput.reset(new QAudioInput);
     m_audioInput->setDevice(audioDevice);
@@ -138,33 +206,24 @@ void Camera::setAudio(const QAudioDevice &audioDevice)
 
     m_captureSession.setAudioInput(m_audioInput.get());
 
-    if (!audioDevice.isFormatSupported(format)) {
-        qWarning() << "Default format not supported, trying to use the nearest.";
-        return;
-    }
     m_audioSource.reset(new QAudioSource(audioDevice, format));
-
-    QAudioDevice deviceInfo(QMediaDevices::defaultAudioOutput());
-    if (!deviceInfo.isFormatSupported(format)) {
-        qWarning() << "Raw audio format not supported by backend, cannot play audio.";
-        return;
-    }
     m_audioSink.reset(new QAudioSink(deviceInfo, format));
 
     const qint64 monitorLatencyUs = 60'000; // cap monitor delay to ~60ms
-    qsizetype maxMonitorBufferBytes = format.bytesForDuration(monitorLatencyUs);
-    if (maxMonitorBufferBytes <= 0)
-        maxMonitorBufferBytes = format.bytesPerFrame() * 4;
-    m_audioBuffer.setMaximumBytes(maxMonitorBufferBytes);
+    int monitorBufferBytes = format.bytesForDuration(monitorLatencyUs);
+    if (monitorBufferBytes <= 0)
+        monitorBufferBytes = format.bytesPerFrame() * 4;
 
-    if (m_audioBuffer.isOpen())
-        m_audioBuffer.close();
-    m_audioBuffer.resetBuffer();
+    m_audioSource->setBufferSize(monitorBufferBytes);
+    m_audioSink->setBufferSize(monitorBufferBytes);
 
-    m_audioBuffer.open(QIODeviceBase::ReadWrite);
+    QIODevice *captureStream = m_audioSource->start();
+    if (!captureStream) {
+        qWarning() << "Unable to start audio source for monitoring.";
+        return;
+    }
 
-    m_audioSource->start(&m_audioBuffer);
-    m_audioSink->start(&m_audioBuffer);
+    m_audioSink->start(captureStream);
 }
 
 void Camera::setCamera(const QCameraDevice &cameraDevice)
