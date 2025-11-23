@@ -151,8 +151,15 @@ void Camera::setAudio(const QAudioDevice &audioDevice)
     }
     m_audioSink.reset(new QAudioSink(deviceInfo, format));
 
+    const qint64 monitorLatencyUs = 60'000; // cap monitor delay to ~60ms
+    qsizetype maxMonitorBufferBytes = format.bytesForDuration(monitorLatencyUs);
+    if (maxMonitorBufferBytes <= 0)
+        maxMonitorBufferBytes = format.bytesPerFrame() * 4;
+    m_audioBuffer.setMaximumBytes(maxMonitorBufferBytes);
+
     if (m_audioBuffer.isOpen())
         m_audioBuffer.close();
+    m_audioBuffer.resetBuffer();
 
     m_audioBuffer.open(QIODeviceBase::ReadWrite);
 
